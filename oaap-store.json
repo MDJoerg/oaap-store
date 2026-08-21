@@ -160,6 +160,32 @@
       ]
     },
     {
+      "id": "registry",
+      "name": "Container-Registry",
+      "type": "wrapped",
+      "version": "3.1.1",
+      "released": "2026-08-21",
+      "package": {
+        "git": "https://github.com/MDJoerg/oaap-store",
+        "path": "apps/registry"
+      },
+      "roles": ["public"],
+      "categories": ["development", "infrastructure"],
+      "app_class": "service",
+      "audience": ["developer", "operator"],
+      "maturity": "beta",
+      "status": "active",
+      "tags": ["docker", "container", "images", "registry", "oci", "podman"],
+      "summary": "Eigene Container-Registry: Images per docker push/pull auf der Plattform ablegen, mit Benutzer und Passwort geschützt.",
+      "description": "Die CNCF Distribution Registry (das offizielle registry-Image), für OAAP verpackt: Anmeldung mit Benutzer/Passwort aus der Konfiguration, Gesundheitsprüfung fürs Portal, Löschen erlaubt. Ohne gesetztes Passwort bleibt sie gesperrt. Keine Oberfläche — bedient wird sie mit docker, podman oder skopeo; für Docker-Clients braucht sie einen eigenen Hostnamen. Die Route ist bewusst öffentlich, weil Docker-Clients den Portal-Login nicht durchlaufen können.",
+      "license": "Apache-2.0",
+      "links": [
+        { "rel": "homepage", "url": "https://distribution.github.io/distribution/" },
+        { "rel": "docs", "url": "https://distribution.github.io/distribution/about/configuration/" },
+        { "rel": "source", "url": "https://github.com/distribution/distribution" }
+      ]
+    },
+    {
       "id": "forgejo",
       "name": "Forgejo",
       "type": "wrapped",

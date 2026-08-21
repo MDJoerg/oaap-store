@@ -1,0 +1,48 @@
+oaap_manifest: "0.2"
+
+app:
+  id: registry
+  name: Container-Registry
+  version: 3.1.1
+  type: wrapped
+  # Kein eigenes Bedienbild: Docker-/Podman-Clients und skopeo reden
+  # direkt mit der API — darum keine Launchpad-Kachel (RFC-0012 §1.2).
+  class: service
+  description: "Eigene Container-Registry (CNCF Distribution): Images per docker push/pull auf der eigenen Plattform ablegen, geschützt durch Benutzer und Passwort"
+
+services:
+  web:
+    # Gebaut auf dem Zielknoten: registry:3 + kleiner Caddy davor
+    # (Anmeldung aus der Konfiguration, /health fuer das Portal). Siehe
+    # Dockerfile fuer die Begruendung.
+    build: .
+    port: 5000
+
+routes:
+  # Begründete public-Ausnahme (RFC-0002) wie bei Forgejo: docker login/
+  # push/pull können den Portal-Login nicht durchlaufen. Die App meldet
+  # jede Anfrage selbst an (Basic Auth); das Gateway strippt die
+  # Identitäts-Header (Contract-Garantie 1) und drosselt (RFC-0010).
+  - path: /
+    roles: [public]
+
+storage:
+  # Image-Layer, Manifeste, Tags
+  - name: data
+    mount: /var/lib/registry
+
+config:
+  - key: REGISTRY_USER
+    label: "Benutzername für docker login"
+    default: "oaap"
+  # Ohne Passwort bleibt die Registry gesperrt (503) und meldet sich im
+  # Portal als "ungesund" — bewusst, damit nie eine offene Registry
+  # auf einer public-Route steht.
+  - key: REGISTRY_PASSWORD
+    label: "Passwort für docker login (Pflicht — ohne Passwort bleibt die Registry gesperrt)"
+    default: ""
+    secret: true
+
+health:
+  path: /health
+  startup_grace_seconds: 60

@@ -39,6 +39,7 @@ Store-Quelle eintragen und die Apps direkt installieren.
 | Ollama       | Lokale KI-Modelle als API                         | MIT                |
 | Open WebUI   | Chat-Oberfläche für lokale KI-Modelle             | BSD-3-Clause       |
 | Forgejo      | Git-Hosting: Repositories, Issues, Pull Requests  | GPL-3.0-or-later   |
+| Registry     | Eigene Container-Registry (docker push/pull)       | Apache-2.0         |
 
 ### Forgejo: Erstanlage des Administrators
 

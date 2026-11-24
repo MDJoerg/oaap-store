@@ -28,4 +28,10 @@ if [ -n "${OAAP_OIDC_ISSUER:-}" ] && [ -n "${OAAP_OIDC_CLIENT_ID:-}" ] \
     /usr/local/bin/oaap-oidc-source &
 fi
 
+# 3. Der Ablagen-Konnektor (Dienst oaap, RFC-0121): sein technisches Konto,
+#    sobald Forgejo läuft. Ohne Geheimnis kein Konto, kein Konnektor.
+if [ -n "${OAAP_FORGEJO_CONNECTOR_SECRET:-}" ]; then
+    /usr/local/bin/oaap-connector-account &
+fi
+
 exec /usr/bin/entrypoint "$@"

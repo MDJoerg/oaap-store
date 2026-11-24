@@ -49,8 +49,11 @@ Selbstregistrierung ist per Default gesperrt. Den ersten Administrator
 legt man nach der Installation einmalig auf dem Server an:
 
 ```sh
-sudo docker exec -u git oaap-app-<instanz>   forgejo admin user create --admin   --username <name> --password '<passwort>' --email <mail>
+sudo docker exec -u git oaap-app-<instanz>-web   forgejo admin user create --admin   --username <name> --password '<passwort>' --email <mail>
 ```
+
+(Bis 15.0.11 hatte das Paket einen Dienst, der Container hieß
+`oaap-app-<instanz>`; seit 15.0.11+oaap.1 sind es zwei: `-web` und `-oaap`.)
 
 Git-Zugriff läuft über HTTPS (SSH ist deaktiviert — das Gateway routet
 nur HTTP). Die Adresse für Clone-URLs ist der erste Name der Instanz;
@@ -80,6 +83,33 @@ Pfad wie `/partner`. Das sind Rechte in Forgejo, keine Plattformrollen.
 Abschalten: `sudo oaap idp app <connector> --instance <instanz> --off`.
 Der Client im Realm wird deaktiviert, nicht gelöscht; das passiert auch
 beim Entfernen der Instanz.
+
+### Forgejo im Chat: der Ablagen-Konnektor (ab 15.0.11+oaap.1)
+
+Seit 15.0.11+oaap.1 bringt das Paket einen zweiten Dienst `oaap` mit: einen
+Ablagen-Konnektor (RFC-0121, `oaap.work.stores/1`). Damit arbeitet der Chat
+in den Repositories **als die Person**, die schreibt — sie sieht nur, was sie
+in Forgejo sieht, und jeder Commit trägt sie als Autor. Voraussetzungen: die
+Anmeldung über den Anmeldedienst (oben) und **OAAP 0.1.376 oder neuer** auf
+dem Knoten (ältere Knoten lassen beim Update den alten Container neben den
+neuen laufen und bauen die Version mit `+` nicht).
+
+```sh
+sudo oaap app config set <instanz> OAAP_FORGEJO_CONNECTOR_SECRET --generate
+```
+
+Damit legt Forgejo beim Start das technische Konto `oaap-konnektor` an
+(Administrator, nur für den Konnektor — es handelt nie in eigenem Namen),
+und der Dienst holt sich damit einen Schlüssel mit genau drei Rechten
+(`write:repository`, `write:user`, `read:admin`), nur im Speicher. Danach im
+Portal an der Instanz „Für den Chat freigeben“. Ohne das Geheimnis bleibt
+der Konnektor aus und Forgejo läuft wie bisher. Nebenwirkung: Mit dem Konto
+hat Forgejo einen Administrator — die Anmeldequelle wartet dann nicht mehr
+auf einen von Hand angelegten.
+
+Volltextsuche hat Forgejo in seiner Schnittstelle nicht; der Konnektor sucht
+in allen Datei- und Ordnernamen und im Text von bis zu 25 Textdateien
+(Markdown zuerst) und sagt das im Ergebnis.
 
 ## Status
 

@@ -84,9 +84,36 @@ class FakeForgejo:
         if rest.startswith("git/trees/"):
             tree = [{"path": p, "type": "blob", "size": len(c)} for p, c in r["files"].items()]
             return 200, {"tree": tree, "truncated": False}, {}
+        if rest == "contents" and method == "POST":
+            if r["perm"][sudo] != "push":
+                return 403, {}, {}
+            files = r["files"]
+            ops = body["files"]
+            for op in ops:
+                if op["operation"] != "update" or op["from_path"] not in files \
+                        or op["sha"] != self.sha_of(key, op["from_path"]):
+                    return 409, {}, {}
+                if op["path"] in files:
+                    return 422, {}, {}
+            for op in ops:
+                del files[op["from_path"]]
+                files[op["path"]] = base64.b64decode(op["content"]).decode()
+            self.last_message = body.get("message")
+            self.commits = getattr(self, "commits", 0) + 1
+            return 201, {"files": [], "commit": {"sha": "c9"}}, {}
         if rest == "contents" or rest.startswith("contents/"):
             fp = urllib.parse.unquote(rest[len("contents/"):]) if rest != "contents" else ""
             files = r["files"]
+            if method == "DELETE":
+                if r["perm"][sudo] != "push":
+                    return 403, {}, {}
+                if fp not in files:
+                    return 404, {}, {}
+                if body.get("sha") != self.sha_of(key, fp):
+                    return 409, {}, {}
+                del files[fp]
+                self.last_message = body.get("message")
+                return 200, {"commit": {"sha": "c8"}}, {}
             if method == "GET":
                 if fp in files:
                     return 200, {"type": "file", "name": fp.rsplit("/", 1)[-1], "size": len(files[fp]),
@@ -246,6 +273,63 @@ class ConnectorTest(unittest.TestCase):
         self.assertEqual(self.fj.repos["anna/notizen"]["files"]["projekte/README.md"], "# Projekte\n")
         self.refuses(self.c.folder, ANNA, "anna/notizen", "/ordner", text="gibt es schon")
 
+    # --- verschieben, löschen ------------------------------------------------
+    def test_move_document_one_commit(self):
+        files = self.fj.repos["anna/notizen"]["files"]
+        out = self.c.move(ANNA, "anna/notizen", "/stand.md", "/archiv/stand-alt.md")
+        self.assertEqual((out["from"], out["path"], out["kind"], out["files"]),
+                         ("/stand.md", "/archiv/stand-alt.md", "document", 1))
+        self.assertNotIn("stand.md", files)
+        self.assertEqual(files["archiv/stand-alt.md"], "# Stand\n\nerste Fassung\n")
+        self.assertEqual(self.fj.commits, 1)
+        self.assertIn(stores.TRAILER, self.fj.last_message)
+
+    def test_move_into_existing_folder(self):
+        out = self.c.move(ANNA, "anna/notizen", "/stand.md", "/ordner")
+        self.assertEqual(out["path"], "/ordner/stand.md")
+        self.assertIn("ordner/stand.md", self.fj.repos["anna/notizen"]["files"])
+
+    def test_move_folder_one_commit_binary_kept(self):
+        files = self.fj.repos["anna/notizen"]["files"]
+        files["ordner/bild.png"] = "\x89PNG"
+        out = self.c.move(ANNA, "anna/notizen", "/ordner", "/archiv/ordner-2025")
+        self.assertEqual((out["kind"], out["files"]), ("folder", 2))
+        self.assertEqual(files["archiv/ordner-2025/tief.md"], "tief unten mit Kuchen\n")
+        self.assertEqual(files["archiv/ordner-2025/bild.png"], "\x89PNG")
+        self.assertFalse(any(p.startswith("ordner/") for p in files))
+        self.assertEqual(self.fj.commits, 1)
+
+    def test_move_refusals(self):
+        self.refuses(self.c.move, ANNA, "anna/notizen", "/stand.md", "/README.md", text="gibt es schon")
+        self.refuses(self.c.move, ANNA, "anna/notizen", "/fehlt.md", "/x.md", text="gibt es nicht")
+        self.refuses(self.c.move, ANNA, "anna/notizen", "/ordner", "/ordner/unter", text="in sich selbst")
+        self.refuses(self.c.move, ANNA, "anna/notizen", "/", "/x", text="Repository selbst")
+        self.refuses(self.c.move, ANNA, "anna/notizen", "/stand.md", "/.git/x", text="geht hier nicht")
+        self.refuses(self.c.move, BERT, "org/team", "/README.md", "/LIES.md", text="erlaubt dir das nicht")
+        self.refuses(self.c.move, BERT, "anna/notizen", "/stand.md", "/x.md", text="nicht")
+        files = self.fj.repos["anna/notizen"]["files"]
+        for i in range(stores.MOVE_FILES + 1):
+            files[f"viel/{i}.md"] = "x"
+        self.refuses(self.c.move, ANNA, "anna/notizen", "/viel", "/wenig", text="höchstens")
+
+    def test_remove_needs_revision_and_no_folders(self):
+        files = self.fj.repos["anna/notizen"]["files"]
+        rev = self.c.read(ANNA, "anna/notizen", "/stand.md")["revision"]
+        self.refuses(self.c.remove, ANNA, "anna/notizen", "/stand.md", None, text="Revision")
+        self.refuses(self.c.remove, ANNA, "anna/notizen", "/stand.md", "s00000000", text="geändert")
+        self.refuses(self.c.remove, ANNA, "anna/notizen", "/ordner", "x", text="Ordner")
+        self.refuses(self.c.remove, ANNA, "anna/notizen", "/", "x", text="Ordner")
+        self.refuses(self.c.remove, ANNA, "anna/notizen", "/fehlt.md", "x", text="gibt es nicht")
+        out = self.c.remove(ANNA, "anna/notizen", "/stand.md", rev)
+        self.assertTrue(out["removed"])
+        self.assertNotIn("stand.md", files)
+        self.assertIn(stores.TRAILER, self.fj.last_message)
+
+    def test_bait_remove_with_pull_only(self):
+        rev = self.c.read(BERT, "org/team", "/README.md")["revision"]
+        self.refuses(self.c.remove, BERT, "org/team", "/README.md", rev, text="erlaubt dir das nicht")
+        self.assertIn("README.md", self.fj.repos["org/team"]["files"])
+
     def test_too_big(self):
         self.refuses(self.c.write, ANNA, "anna/notizen", "/x.md", "x" * (stores.MAX_TEXT + 1), text="512 KB")
 
@@ -285,7 +369,7 @@ class DoorTest(unittest.TestCase):
                                                  ANNA)["result"]["tools"]}
         self.assertEqual(names, {"stores_about", "stores_areas", "stores_stores", "stores_list", "stores_read",
                                  "stores_write", "stores_folder", "stores_search", "stores_may",
-                                 "stores_entry", "stores_create_store"})
+                                 "stores_entry", "stores_create_store", "stores_move", "stores_remove"})
         ans = door.answer({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                            "params": {"name": "stores_read", "arguments": {"store": "anna/notizen",
                                                                            "path": "/stand.md"}}}, BERT)

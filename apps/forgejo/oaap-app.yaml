@@ -3,9 +3,9 @@ oaap_manifest: "0.23"
 app:
   id: forgejo
   name: Forgejo
-  version: 15.0.11+oaap.1
+  version: 15.0.11+oaap.2
   type: wrapped
-  description: "Git-Hosting auf der eigenen Plattform: Repositories, Issues, Pull Requests (Community-Fork von Gitea). Meldet Personen über den Anmeldedienst des Mandanten an, wenn der Betreiber ihr einen Client gibt (RFC-0091). Mit dem Ablagen-Konnektor arbeitet der Chat in den Repositories als die Person (RFC-0121)."
+  description: "Git-Hosting auf der eigenen Plattform: Repositories, Issues, Pull Requests (Community-Fork von Gitea). Meldet Personen über den Anmeldedienst des Mandanten an, wenn der Betreiber ihr einen Client gibt (RFC-0091). Mit dem Ablagen-Konnektor arbeitet der Chat in den Repositories als die Person (RFC-0121); seit +oaap.2 kann er auch verschieben (ein Commit) und Dateien loeschen."
 
 care:
   # RFC-0071 §15: Die Basis ist auf eine Version festgenagelt, beim Bau

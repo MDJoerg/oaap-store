@@ -34,8 +34,8 @@ ABOUT = {
     "revisions": True,          # Blob-sha; Forgejo verlangt sie und sagt 409 (Z4)
     "history": False,           # die Commits gibt es; das Verb kommt später
     "folders": "any",           # Ordner entstehen beim Schreiben (Z6)
-    "move": False,
-    "remove": False,
+    "move": True,               # ein Commit (ChangeFiles, from_path), auch ein Ordner bis MOVE_FILES
+    "remove": "documents",      # nur Dateien; die Historie behält sie
     "create_store": True,       # Z8
     "binary": "listed",         # Binärdateien stehen in der Liste, lesen nur Text
     "propose": False,           # Pull Requests später
@@ -55,6 +55,7 @@ MD_EXT = (".md", ".markdown")
 PAGE = 50
 SCAN_FILES = 25               # so viele Dateien liest eine Suche höchstens nach Text
 SCAN_BYTES = 64 * 1024
+MOVE_FILES = 50               # so viele Dateien verschiebt ein Ordner-Verschieben höchstens
 TRAILER = "Via: oaap.work.stores (MCP-Gateway der Plattform)"
 LOGIN_TTL = 600
 
@@ -324,6 +325,105 @@ class Connector:
         return {"store": s, "path": "/" + "/".join(parts), "title": heading,
                 "note": "Git kennt keine leeren Ordner; er beginnt mit README.md."}
 
+    def move(self, who, store, path, to, title=None):
+        """Eine Datei oder einen Ordner verschieben/umbenennen -- in **einem** Commit
+        (POST …/contents mit operation update + from_path). Das Ziel darf es nicht geben;
+        ist es ein bestehender Ordner, landet die Quelle darin."""
+        src, dst = split_path(path), split_path(to)
+        if not src:
+            raise Refused("Das Repository selbst verschiebt man nicht -- nenne eine Datei oder einen Ordner.")
+        if not dst:
+            dst = [src[-1]]
+        s = check_store(store)
+        st, doc = self.contents(who, s, src)
+        if st in (403, 404):
+            raise Refused(f"{path} gibt es nicht (oder nicht für dich).")
+        if st != 200:
+            raise Refused(f"Forgejo antwortet {st}.")
+        is_dir = isinstance(doc, list)
+        st2, doc2 = self.contents(who, s, dst)
+        if st2 == 200 and isinstance(doc2, list):
+            dst = dst + [src[-1]]                      # in den Ordner hinein
+            st2, doc2 = self.contents(who, s, dst)
+        if st2 == 200:
+            raise Refused(f"/{'/'.join(dst)} gibt es schon -- Verschieben überschreibt nichts.")
+        if dst[:len(src)] == src:
+            raise Refused("Ein Ordner kann nicht in sich selbst verschoben werden.")
+        if is_dir:
+            base = "/".join(src)
+            tree, truncated = self._tree(who, s)
+            if truncated:
+                raise Refused("Das Repository ist zu groß, um den Ordner sicher zu verschieben.")
+            files = [e for e in tree if e.get("type") == "blob"
+                     and (e.get("path") or "").startswith(base + "/")]
+            if not files:
+                raise Refused(f"{path} ist leer.")
+            if len(files) > MOVE_FILES:
+                raise Refused(f"{path} hat {len(files)} Dateien; hier werden höchstens {MOVE_FILES} "
+                              "auf einmal verschoben.")
+            pairs = [(e["path"], "/".join(dst) + e["path"][len(base):]) for e in files]
+        else:
+            if doc.get("type") != "file":
+                raise Refused(f"{path} ist keine gewöhnliche Datei ({doc.get('type')}).")
+            pairs = [("/".join(src), "/".join(dst))]
+        ops = []
+        for old, new in pairs:
+            if any(x.startswith(".") for x in new.split("/")):
+                raise Refused(f"/{new}: versteckte Namen gehen hier nicht.")
+            cur = None if is_dir else doc
+            if cur is None:
+                sc, cur = self.contents(who, s, old.split("/"))
+                if sc != 200 or not isinstance(cur, dict):
+                    raise Refused(f"/{old} ist eben verschwunden. Erst neu ansehen.")
+            # content mitgeben: ohne ihn wäre die Datei am neuen Ort leer
+            ops.append({"operation": "update", "from_path": old, "path": new,
+                        "sha": cur.get("sha"), "content": cur.get("content") or ""})
+        what = title or f"{'/'.join(src)} → {'/'.join(dst)}"
+        st, out, _, _ = self.call(who, "POST", f"/repos/{s}/contents",
+                                  {"files": ops, "message": f"{what} verschoben\n\n{TRAILER}"})
+        if st == 409:
+            raise Refused("Etwas hat sich eben geändert. Erst neu ansehen.")
+        if st in (403, 404):
+            raise Refused("Forgejo erlaubt dir das nicht (oder das Repository ist nicht sichtbar).")
+        if st == 422:
+            raise Refused("Forgejo lehnt das Verschieben ab (Ziel gibt es schon oder der Pfad ist ungültig).")
+        if st not in (200, 201):
+            raise Refused(f"Verschieben ging nicht: Forgejo antwortet {st}.")
+        return {"store": s, "from": "/" + "/".join(src), "path": "/" + "/".join(dst),
+                "kind": "folder" if is_dir else "document", "files": len(ops),
+                "commit": ((out or {}).get("commit") or {}).get("sha")}
+
+    def remove(self, who, store, path, revision=None, title=None):
+        """Eine Datei löschen, nur mit der gelesenen Revision. Ordner nicht;
+        die Historie des Repositorys behält die Datei."""
+        parts = split_path(path)
+        s = check_store(store)
+        if parts:
+            st, doc = self.contents(who, s, parts)
+        if not parts or (st == 200 and isinstance(doc, list)):
+            raise Refused(f"{path or '/'} ist ein Ordner; gelöscht werden hier nur einzelne Dateien.")
+        doc = self._file(who, s, parts, path)
+        if doc is None:
+            raise Refused(f"{path} gibt es nicht (oder nicht für dich).")
+        have = doc.get("sha")
+        if revision in (None, ""):
+            raise Refused(f"Löschen nennt die Revision, die gelesen wurde (jetzt {str(have)[:12]}).")
+        if str(revision) != have:
+            raise Refused(f"Die Datei hat sich geändert: gelesen war Revision {str(revision)[:12]}, "
+                          f"jetzt ist es {str(have)[:12]}. Erst neu lesen.")
+        rel = "/".join(parts)
+        st, out, _, _ = self.call(who, "DELETE", f"/repos/{s}/contents/{q(parts)}",
+                                  {"sha": have, "message": f"{title or rel} gelöscht\n\n{TRAILER}"})
+        if st == 409:
+            raise Refused("Die Datei hat sich eben geändert. Erst neu lesen.")
+        if st in (403, 404):
+            raise Refused("Forgejo erlaubt dir das nicht (oder das Repository ist nicht sichtbar).")
+        if st not in (200, 204):
+            raise Refused(f"Löschen ging nicht: Forgejo antwortet {st}.")
+        return {"store": s, "path": "/" + rel, "removed": True,
+                "commit": ((out or {}).get("commit") or {}).get("sha"),
+                "note": "Die Datei steht weiter in der Historie des Repositorys."}
+
     def _tree(self, who, s):
         r = self.repo(who, s)
         branch = r.get("default_branch") or "main"
@@ -504,6 +604,19 @@ def register(door, conn):
        {"store": store}, ("store",))
     def _e(a, w):
         return conn.entry(w, a.get("store"))
+
+    @t("stores_move", "Verschieben", "Verschiebt oder benennt eine Datei oder einen Ordner um, in einem "
+       "Commit, als du; to ist der neue Pfad oder ein bestehender Ordner.",
+       {"store": store, "path": path, "to": path, "title": STR}, ("store", "path", "to"), read_only=False)
+    def _mv(a, w):
+        return conn.move(w, a.get("store"), a.get("path"), a.get("to"), a.get("title"))
+
+    @t("stores_remove", "Datei löschen", "Löscht eine Datei mit der gelesenen Revision, als du; die "
+       "Historie behält sie. Keine Ordner.",
+       {"store": store, "path": path, "revision": STR, "title": STR}, ("store", "path", "revision"),
+       read_only=False)
+    def _rm(a, w):
+        return conn.remove(w, a.get("store"), a.get("path"), a.get("revision"), a.get("title"))
 
     @t("stores_create_store", "Repository anlegen", "Legt ein neues privates Repository an, als du; "
        "optional in einer Organisation.", {"title": STR, "area": STR}, ("title",), read_only=False)

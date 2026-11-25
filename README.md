@@ -111,6 +111,11 @@ Volltextsuche hat Forgejo in seiner Schnittstelle nicht; der Konnektor sucht
 in allen Datei- und Ordnernamen und im Text von bis zu 25 Textdateien
 (Markdown zuerst) und sagt das im Ergebnis.
 
+Seit 15.0.11+oaap.2 kann der Konnektor auch **verschieben** (Datei oder Ordner bis
+50 Dateien, in einem Commit, nie überschreibend) und **Dateien löschen** (nur mit
+der gelesenen Revision, keine Ordner; die Historie behält sie). Im Chat braucht
+das MCP-Gateway 0.47.0 oder neuer.
+
 ## Status
 
 Experimenteller Durchstich, Inhalte ohne Gewähr. Die Images verwenden

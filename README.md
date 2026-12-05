@@ -116,12 +116,12 @@ Seit 15.0.11+oaap.2 kann der Konnektor auch **verschieben** (Datei oder Ordner b
 der gelesenen Revision, keine Ordner; die Historie behält sie). Im Chat braucht
 das MCP-Gateway 0.47.0 oder neuer.
 
-Seit 15.0.11+oaap.3 hat der Konnektor eine **Einrichtungstür** (`/oaap/setup`,
+Seit 15.0.11+oaap.3 (+oaap.4: Recht `read:organization` nachgezogen) hat der Konnektor eine **Einrichtungstür** (`/oaap/setup`,
 Art `area`): Die Mandantenverwaltung legt im Portal unter *Organisation*
 Organisationen für das Unternehmen (Name = Mandant) und je Team
 (`<mandant>-<kurzname>`) an, privat, für einen ersten Owner, der sich schon
 einmal angemeldet hat (RFC-0131). Danach führt der Owner die Organisation in
-Forgejo selbst. Dafür holt sich der Konnektor zusätzlich `write:admin`; ein
+Forgejo selbst. Dafür holt sich der Konnektor zusätzlich `write:admin` und `read:organization`; ein
 Konto oder eine Organisation namens `oaap` ist durch die Route `/oaap` verdeckt.
 
 ## Status

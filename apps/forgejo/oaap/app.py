@@ -8,7 +8,9 @@ Er tut drei Dinge und sonst nichts:
    Administrator, den der Einstiegsschritt des Dienstes web anlegt) holt er
    sich beim Start einen Schlüssel mit genau diesen Rechten -- `write:repository`,
    `write:user`, `read:admin` (Z2), seit +oaap.3 `write:admin` für den Admin-Weg
-   der Organisationen (RFC-0131 D4) -- und hält ihn nur im Speicher. Alte
+   der Organisationen (RFC-0131 D4), seit +oaap.4 `read:organization`, um eine
+   Organisation und ihre Owner zu lesen (gemessen 05.12.: ohne es 403) -- und
+   hält ihn nur im Speicher. Alte
    Schlüssel dieses Kontos löscht er dabei.
 3. **Einrichtungstür** `/oaap/setup` (RFC-0104, RFC-0131): Organisationen für
    Unternehmen und Teams des Mandanten, nur mit dem Einrichtungsschlüssel der
@@ -36,7 +38,7 @@ ENV = os.environ
 PORT = int(ENV.get("PORT") or "8000")
 VERSION = "0.2.0"
 ACCOUNT = "oaap-konnektor"
-SCOPES = ["write:repository", "write:user", "read:admin", "write:admin"]
+SCOPES = ["write:repository", "write:user", "read:admin", "write:admin", "read:organization"]
 TOKEN_PREFIX = "oaap-konnektor-"
 
 

@@ -69,6 +69,10 @@ def _org(fj, name):
         return doc
     if st == 404:
         return None
+    if st == 403:
+        raise Unavailable(f"Forgejo antwortet 403 auf die Frage nach „{name}“ -- dem Konnektor "
+                          "fehlt ein Recht (read:organization); der Dienst oaap muss einmal neu "
+                          "starten, dann holt er sich den Schlüssel neu")
     raise Unavailable(f"Forgejo antwortet {st} auf die Frage nach „{name}“")
 
 

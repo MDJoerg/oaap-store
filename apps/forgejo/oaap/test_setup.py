@@ -139,6 +139,23 @@ class SetupDoorTest(unittest.TestCase):
         self.assertEqual(res[0]["result"], "refused")
         self.assertIn("write:admin", res[0]["note"])
 
+    def test_scope_403_names_the_right(self):
+        fj = FakeAdmin()
+        real = fj.request
+        fj.request = lambda m, p, b=None, sudo=None: (403, {}, {}) if p.startswith("/orgs/") else real(m, p, b, sudo)
+        _, res = post(fj, [{"kind": "area", "id": "pxx-c", "owner": "anna"}])
+        self.assertEqual(res[0]["result"], "refused")
+        self.assertIn("read:organization", res[0]["note"])
+
+    def test_scopes_cover_what_the_door_calls(self):
+        import ast
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.py"), encoding="utf-8").read()
+        scopes = next(ast.literal_eval(n.value) for n in ast.parse(src).body
+                      if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "SCOPES")
+        # GET /orgs/{o} und /teams/{id}/members: read:organization; POST /admin/users/{u}/orgs:
+        # write:admin; /admin/orgs, /users/{u} mit login_name: read:admin (gemessen 05.12.2026)
+        self.assertTrue({"write:admin", "read:organization", "read:admin"} <= set(scopes))
+
     def test_malformed(self):
         fj = FakeAdmin()
         for body in (b"x", b"{}", json.dumps({"v": 1, "items": [], "remove": []}).encode(),

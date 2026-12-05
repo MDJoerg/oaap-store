@@ -1,14 +1,18 @@
 """Der Dienst `oaap` im Paket forgejo -- der Ablagen-Konnektor (RFC-0121 §3.5, §10.2).
 
-Er tut zwei Dinge und sonst nichts:
+Er tut drei Dinge und sonst nichts:
 
 1. **MCP-Tür** `/oaap/mcp` (oaap.work.stores/1): das MCP-Gateway des Mandanten
    ruft sie als die Person; jeder Aufruf an Forgejo trägt `Sudo` (stores.py).
 2. **Schlüssel**: Mit dem Konto `oaap-konnektor` (ein technischer
    Administrator, den der Einstiegsschritt des Dienstes web anlegt) holt er
-   sich beim Start einen Schlüssel mit genau drei Rechten -- `write:repository`,
-   `write:user`, `read:admin` (Z2) -- und hält ihn nur im Speicher. Alte
+   sich beim Start einen Schlüssel mit genau diesen Rechten -- `write:repository`,
+   `write:user`, `read:admin` (Z2), seit +oaap.3 `write:admin` für den Admin-Weg
+   der Organisationen (RFC-0131 D4) -- und hält ihn nur im Speicher. Alte
    Schlüssel dieses Kontos löscht er dabei.
+3. **Einrichtungstür** `/oaap/setup` (RFC-0104, RFC-0131): Organisationen für
+   Unternehmen und Teams des Mandanten, nur mit dem Einrichtungsschlüssel der
+   Plattform (setup_door.py).
 
 Ohne `OAAP_FORGEJO_CONNECTOR_SECRET` bleibt der Konnektor aus; Forgejo läuft
 wie immer. Zustand unter `/oaap/healthz` (nie ein Geheimnis).
@@ -25,13 +29,14 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import mcpdoor
+import setup_door
 import stores
 
 ENV = os.environ
 PORT = int(ENV.get("PORT") or "8000")
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ACCOUNT = "oaap-konnektor"
-SCOPES = ["write:repository", "write:user", "read:admin"]
+SCOPES = ["write:repository", "write:user", "read:admin", "write:admin"]
 TOKEN_PREFIX = "oaap-konnektor-"
 
 
@@ -192,10 +197,29 @@ class Handler(BaseHTTPRequestHandler):
     def _path(self):
         return urllib.parse.urlsplit(self.path).path.rstrip("/") or "/"
 
+    def _setup_gate(self):
+        """None, wenn die Einrichtungstür antworten darf; sonst schon gesendet."""
+        if not setup_door.authorized(self.headers, ENV):
+            self._send(403, {"v": 1, "error": "nur mit dem Einrichtungsschlüssel"})
+            return False
+        if STATE["phase"] != "ready":
+            self._send(503, {"v": 1, "error": f"der Dienst ist noch nicht bereit ({STATE['phase']})"})
+            return False
+        return True
+
     def do_GET(self):
         path = self._path()
         if path == "/oaap/mcp":
             return door.serve(self)
+        if path == "/oaap/setup":
+            if not self._setup_gate():
+                return None
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            try:
+                code, doc = setup_door.get(fj, (q.get("kind") or [""])[0], (q.get("id") or [""])[0])
+            except setup_door.Unavailable as e:
+                code, doc = 503, {"v": 1, "error": str(e)}
+            return self._send(code, doc)
         if path in ("/oaap/healthz", "/oaap/status"):
             return self._send(200, {"ok": True, "phase": STATE["phase"], "since": STATE["since"],
                                     "forgejo": STATE["forgejo"], "notes": STATE["notes"][-5:],
@@ -203,6 +227,20 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "nicht hier"})
 
     def do_POST(self):
+        if self._path() == "/oaap/setup":
+            if not self._setup_gate():
+                return None
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 256 * 1024:
+                return self._send(400, {"v": 1, "error": "zu groß"})
+            body = self.rfile.read(n)
+            actor = setup_door.actor_of(self.headers)
+            try:
+                code, doc = setup_door.post(fj, body, actor)
+            except setup_door.Malformed as e:
+                code, doc = 400, {"v": 1, "error": str(e)}
+            log(f"setup by {actor}: {json.dumps(doc, ensure_ascii=False)[:500]}")
+            return self._send(code, doc)
         if self._path() != "/oaap/mcp":
             return self._send(404, {"error": "nicht hier"})
         if STATE["phase"] == "off":

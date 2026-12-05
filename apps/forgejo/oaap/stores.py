@@ -14,7 +14,9 @@ Aufruf läuft **als die Person** (gemessen 24.11.2026, RFC-0121 §10.2):
 
 Der Schlüssel dazu gehört einem technischen Administrator (`oaap-konnektor`).
 Er handelt **nie** in eigenem Namen an Inhalten: `call()` ohne Person gibt es
-nicht, nur `admin()` für das Nachschlagen des Kontos und die Version.
+nicht; ohne Sudo gehen nur das Nachschlagen des Kontos, die Version und (über
+die Einrichtungstür, setup_door.py) das Anlegen einer Organisation für ihren
+Owner auf dem Admin-Weg (RFC-0131).
 Pfade sind `/ordner/…/datei.md`, wie sie im Repository stehen.
 """
 import base64
@@ -37,6 +39,8 @@ ABOUT = {
     "move": True,               # ein Commit (ChangeFiles, from_path), auch ein Ordner bis MOVE_FILES
     "remove": "documents",      # nur Dateien; die Historie behält sie
     "create_store": True,       # Z8
+    "create_area": True,        # RFC-0131: nur über die Einrichtungstür (Mandanten-Admin, D3)
+    "area_word": "Organisation",
     "binary": "listed",         # Binärdateien stehen in der Liste, lesen nur Text
     "propose": False,           # Pull Requests später
     "sections": False,          # die Ablagetür des Gateways schneidet Abschnitte

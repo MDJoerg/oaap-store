@@ -3,9 +3,9 @@ oaap_manifest: "0.23"
 app:
   id: forgejo
   name: Forgejo
-  version: 15.0.11+oaap.4
+  version: 15.0.11+oaap.5
   type: wrapped
-  description: "Git-Hosting auf der eigenen Plattform: Repositories, Issues, Pull Requests (Community-Fork von Gitea). Meldet Personen über den Anmeldedienst des Mandanten an, wenn der Betreiber ihr einen Client gibt (RFC-0091). Mit dem Ablagen-Konnektor arbeitet der Chat in den Repositories als die Person (RFC-0121); seit +oaap.2 kann er auch verschieben (ein Commit) und Dateien loeschen; seit +oaap.3/+oaap.4 legt die Mandantenverwaltung ueber die Einrichtungstuer Organisationen fuer Unternehmen und Teams an (RFC-0131)."
+  description: "Git-Hosting auf der eigenen Plattform: Repositories, Issues, Pull Requests (Community-Fork von Gitea). Meldet Personen über den Anmeldedienst des Mandanten an, wenn der Betreiber ihr einen Client gibt (RFC-0091). Mit dem Ablagen-Konnektor arbeitet der Chat in den Repositories als die Person (RFC-0121); seit +oaap.2 kann er auch verschieben (ein Commit) und Dateien loeschen; seit +oaap.3/+oaap.4 legt die Mandantenverwaltung ueber die Einrichtungstuer Organisationen fuer Unternehmen und Teams an (RFC-0131); seit +oaap.5 auch Repositories mit Deploy-Schluesseln, Git ueber SSH nur intern ueber App-Links (RFC-0146 Stufe 3)."
 
 care:
   # RFC-0071 §15: Die Basis ist auf eine Version festgenagelt, beim Bau
@@ -65,7 +65,9 @@ mcp_store:
 
 # RFC-0104 / RFC-0131: die Einrichtungstür des Konnektors -- Organisationen
 # (Art `area`) für das Unternehmen und die Teams des Mandanten, angelegt für
-# ihren ersten Owner auf dem Admin-Weg. Nur mit dem Einrichtungsschlüssel.
+# ihren ersten Owner auf dem Admin-Weg. Seit +oaap.5 Art `repo`: ein privates
+# Repository mit Deploy-Schlüsseln (RFC-0146 §13). Nur mit dem
+# Einrichtungsschlüssel.
 setup:
   path: /oaap/setup
 
@@ -97,10 +99,18 @@ config:
   - key: FORGEJO__security__INSTALL_LOCK
     label: "Setup-Assistent überspringen (true/false)"
     default: "true"
-  # Das OAAP-Gateway routet nur HTTP — Git läuft über HTTPS,
-  # SSH-Zugang bleibt aus (Spec-Lücke Nicht-HTTP-Ports).
+  # Das OAAP-Gateway routet nur HTTP — Personen nutzen Git über HTTPS.
+  # Mit OAAP_FORGEJO_INTERNAL_SSH=true (Vorgabe) überschreibt der
+  # Einstiegsschritt diesen Wert: SSH nur nach innen.
   - key: FORGEJO__server__DISABLE_SSH
-    label: "SSH-Zugang deaktivieren (true/false)"
+    label: "SSH-Zugang deaktivieren (true/false; wirkt nur ohne internes SSH)"
+    default: "true"
+  # RFC-0146 §13 (+oaap.5, Jörg 08.12.2026: kein offener SSH-Port): Git über
+  # SSH nur für Instanzen, die die Plattform per App-Link verbindet (Deploy-
+  # Schlüssel von Node-RED). Kein Port am Knoten. Forgejo zeigt dabei eine
+  # SSH-Adresse an, die nur intern funktioniert.
+  - key: OAAP_FORGEJO_INTERNAL_SSH
+    label: "Git über SSH nur intern für verbundene Instanzen (true/false)"
     default: "true"
   # Sicher per Default auf der public-Route: keine Selbstregistrierung.
   # Mit einem Client des Mandanten öffnet entrypoint.sh die Registrierung

@@ -20,6 +20,22 @@ Mitglieder selbst (D1). Gibt es den Namen schon, ist das `present` -- die Tür
 ändert nie eine bestehende Organisation und löscht keine (`remove` lehnt sie
 ab: umbenennen und löschen tut der Owner in Forgejo).
 
+Zweite Art (+oaap.5, RFC-0146 §13): `repo` -- ein privates Repository in einer
+Organisation, mit einem schreibenden und optional einem lesenden
+Deploy-Schlüssel (öffentliche SSH-Schlüssel, nie ein Geheimnis):
+
+    {"kind": "repo", "id": "inv1/halle", "title": "Flows der Halle",
+     "writer": "ssh-ed25519 AAAA... oaap-node-red ...",
+     "reader": "ssh-ed25519 AAAA... oaap-node-red ..."}
+
+- Die Organisation muss es geben (Art `area`); die Tür legt keine an.
+- Die Schlüssel heißen in Forgejo `oaap-writer` und `oaap-reader`. Ein anderer
+  Schlüssel unter demselben Namen wird ersetzt (eine Instanz wurde neu
+  aufgesetzt), ein gleicher bleibt; andere Deploy-Schlüssel rührt die Tür nie an.
+- Git spricht SSH nur intern (OAAP_FORGEJO_INTERNAL_SSH): die Plattform
+  verbindet die Instanz über einen App-Link (RFC-0016), kein Port ist offen.
+- `remove` lehnt ab: ein Repository löscht der Owner in Forgejo.
+
 Geprüft wird nur der Schlüssel (`Authorization: Bearer <OAAP_SETUP_KEY>`);
 Identitäts-Kopfzeilen liest diese Tür nie. Den Akteur nennt die Plattform in
 `X-OAAP-Setup-Actor`; er steht in der Beschreibung der Organisation.
@@ -29,8 +45,12 @@ import json
 import re
 import urllib.parse
 
-KINDS = ["area"]
+KINDS = ["area", "repo"]
 ITEM_FIELDS = {"kind", "id", "title", "owner", "visibility"}
+REPO_FIELDS = {"kind", "id", "title", "writer", "reader"}
+REPO_ID = re.compile(r"^([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)/([A-Za-z0-9][A-Za-z0-9._-]{0,99})$")
+PUBKEY = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) ([A-Za-z0-9+/]{40,800}={0,3})(?: [\x20-\x7e]{0,200})?$")
+KEY_TITLES = {"writer": "oaap-writer", "reader": "oaap-reader"}
 SECRET_FIELDS = ("key", "token", "secret", "password", "credentials")
 VISIBILITY = ("private", "limited")
 NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
@@ -142,6 +162,8 @@ def invalid(it):
         return f"Geheimnisse nie über die Einrichtungstür ({', '.join(bad)})"
     if it["kind"] not in KINDS:
         return f"unbekannte Art {it['kind']!r} (diese App kennt {', '.join(KINDS)})"
+    if it["kind"] == "repo":
+        return invalid_repo(it)
     extra = sorted(set(it) - ITEM_FIELDS)
     if extra:
         return f"unbekannte Felder: {', '.join(extra)}"
@@ -157,12 +179,130 @@ def invalid(it):
     return None
 
 
+def invalid_repo(it):
+    extra = sorted(set(it) - REPO_FIELDS)
+    if extra:
+        return f"unbekannte Felder: {', '.join(extra)}"
+    if not REPO_ID.match(it["id"]):
+        return "id ist <organisation>/<repository> (a–z, 0–9, - für die Organisation)"
+    if not isinstance(it.get("writer"), str) or not PUBKEY.match(it["writer"].strip()):
+        return "writer ist ein öffentlicher SSH-Schlüssel (ssh-ed25519 ...)"
+    if "reader" in it and (not isinstance(it["reader"], str) or not PUBKEY.match(it["reader"].strip())):
+        return "reader ist ein öffentlicher SSH-Schlüssel (ssh-ed25519 ...)"
+    if "reader" in it and _key_body(it["reader"]) == _key_body(it["writer"]):
+        return "writer und reader müssen verschiedene Schlüssel sein"
+    t = it.get("title", "")
+    if not isinstance(t, str) or len(t) > 120 or re.search(r"[\x00-\x1f\x7f]", t):
+        return "title ist ein Text bis 120 Zeichen"
+    return None
+
+
+def _key_body(k):
+    """Art und Base64 eines öffentlichen Schlüssels, ohne Kommentar."""
+    parts = (k or "").strip().split()
+    return " ".join(parts[:2])
+
+
+def _q(s):
+    return urllib.parse.quote(s, safe="")
+
+
+def _repo(fj, org, name):
+    st, doc, _ = fj.request("GET", f"/repos/{_q(org)}/{_q(name)}")
+    if st == 200 and isinstance(doc, dict):
+        return doc
+    if st == 404:
+        return None
+    raise Unavailable(f"Forgejo antwortet {st} auf die Frage nach „{org}/{name}“")
+
+
+def _keys(fj, org, name):
+    st, keys, _ = fj.request("GET", f"/repos/{_q(org)}/{_q(name)}/keys?limit=50")
+    if st != 200 or not isinstance(keys, list):
+        raise Unavailable(f"Forgejo nennt die Deploy-Schlüssel nicht ({st})")
+    return keys
+
+
+def _key_rows(keys):
+    return [{"title": k.get("title"), "read_only": bool(k.get("read_only")),
+             "fingerprint": k.get("fingerprint") or ""}
+            for k in keys if k.get("title") in KEY_TITLES.values()]
+
+
+def get_repo(fj, id_):
+    m = REPO_ID.match(id_ or "")
+    if not m:
+        return 400, {"v": 1, "error": "id ist <organisation>/<repository>"}
+    org, name = m.group(1), m.group(2)
+    doc = _repo(fj, org, name)
+    if not doc:
+        return 200, {"v": 1, "kind": "repo", "id": id_, "state": "absent", "ready": False,
+                     "note": "kein Repository dieses Namens"}
+    return 200, {"v": 1, "kind": "repo", "id": id_, "state": "present", "ready": True,
+                 "ssh_path": f"{org}/{name}.git", "private": bool(doc.get("private")),
+                 "keys": _key_rows(_keys(fj, org, name))}
+
+
+def _make_repo(fj, it, dry, actor):
+    org, name = REPO_ID.match(it["id"]).groups()
+    if not _org(fj, org):
+        return "refused", (f"die Organisation „{org}“ gibt es nicht -- erst den Bereich anlegen "
+                           "(Art area)")
+    notes = []
+    have = _repo(fj, org, name)
+    if not have:
+        if dry:
+            notes.append(f"würde „{org}/{name}“ (privat) anlegen")
+        else:
+            body = {"name": name, "private": True, "auto_init": False,
+                    "description": ((it.get("title") or "").strip()
+                                    or f"Angelegt über OAAP von {actor}")[:255]}
+            st, doc, _ = fj.request("POST", f"/orgs/{_q(org)}/repos", body)
+            if st == 409 and _repo(fj, org, name):
+                pass
+            elif st not in (200, 201):
+                return "refused", (f"Forgejo legte das Repository nicht an ({st}: "
+                                   f"{(doc or {}).get('message', '')})")
+            else:
+                notes.append(f"Repository „{org}/{name}“ (privat) angelegt")
+    keys = _keys(fj, org, name) if have or not dry else []
+    changed = not have
+    for role, title in KEY_TITLES.items():
+        want = it.get(role)
+        if not want:
+            continue
+        cur = [k for k in keys if k.get("title") == title]
+        if any(_key_body(k.get("key")) == _key_body(want) for k in cur):
+            continue
+        changed = True
+        if dry:
+            notes.append(f"würde {title} {'ersetzen' if cur else 'eintragen'}")
+            continue
+        for k in cur:
+            fj.request("DELETE", f"/repos/{_q(org)}/{_q(name)}/keys/{k['id']}")
+        st, doc, _ = fj.request("POST", f"/repos/{_q(org)}/{_q(name)}/keys",
+                                {"title": title, "key": _key_body(want),
+                                 "read_only": role == "reader"})
+        if st not in (200, 201):
+            return "refused", (f"Forgejo nahm {title} nicht ({st}: {(doc or {}).get('message', '')}) "
+                               "-- ein Schlüssel kann in Forgejo nur einmal als Konto-Schlüssel stehen")
+        notes.append(f"{title} {'ersetzt' if cur else 'eingetragen'}"
+                     f"{' (nur lesen)' if role == 'reader' else ' (schreiben)'}")
+    if not changed:
+        return "present", f"„{org}/{name}“ mit diesen Schlüsseln gibt es schon"
+    return ("would_make" if dry else "made"), "; ".join(notes)
+
+
 # --- die Tür ----------------------------------------------------------------------------
 def get(fj, kind, id_):
     if not kind:
         return 200, {"v": 1, "kinds": KINDS}
     if kind not in KINDS:
         return 400, {"v": 1, "error": f"unbekannte Art {kind!r}", "kinds": KINDS}
+    if kind == "repo":
+        if not id_:
+            return 400, {"v": 1, "error": "repo braucht id=<organisation>/<repository>"}
+        return get_repo(fj, id_)
     if not id_:
         st, orgs, _ = fj.request("GET", f"/admin/orgs?limit={MAX_LIST}")
         if st != 200 or not isinstance(orgs, list):
@@ -213,12 +353,20 @@ def post(fj, body, actor):
     for it in lst:
         kind, id_ = it["kind"], it["id"]
         try:
-            if is_remove:
+            if is_remove and kind == "repo":
+                res, note = "refused", ("ein Repository löscht der Owner in Forgejo "
+                                        "(RFC-0146 §13) -- die Tür nimmt keines weg")
+            elif is_remove:
                 res, note = "refused", ("Organisationen benennt und löscht der Owner in Forgejo "
                                         "(RFC-0131) -- die Tür nimmt keine weg")
             else:
                 bad = invalid(it)
-                res, note = ("refused", bad) if bad else _make(fj, it, dry, actor)
+                if bad:
+                    res, note = "refused", bad
+                elif kind == "repo":
+                    res, note = _make_repo(fj, it, dry, actor)
+                else:
+                    res, note = _make(fj, it, dry, actor)
         except Unavailable as e:
             res, note = "refused", str(e)
         results.append({"kind": kind, "id": id_, "result": res, "note": note})

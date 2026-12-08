@@ -72,7 +72,7 @@ class SetupDoorTest(unittest.TestCase):
 
     def test_kinds_and_list(self):
         fj = FakeAdmin()
-        self.assertEqual(setup_door.get(fj, "", "")[1]["kinds"], ["area"])
+        self.assertEqual(setup_door.get(fj, "", "")[1]["kinds"], ["area", "repo"])
         code, doc = setup_door.get(fj, "area", "")
         self.assertEqual(code, 200)
         self.assertEqual(doc["items"], [{"id": "pxx", "title": "PXX", "visibility": "private",
@@ -155,6 +155,9 @@ class SetupDoorTest(unittest.TestCase):
         # GET /orgs/{o} und /teams/{id}/members: read:organization; POST /admin/users/{u}/orgs:
         # write:admin; /admin/orgs, /users/{u} mit login_name: read:admin (gemessen 05.12.2026)
         self.assertTrue({"write:admin", "read:organization", "read:admin"} <= set(scopes))
+        # +oaap.5: POST /orgs/{o}/repos (Art repo) verlangt write:organization (F13, 08.12.2026);
+        # Deploy-Schlüssel /repos/{o}/{r}/keys: write:repository
+        self.assertTrue({"write:organization", "write:repository"} <= set(scopes))
 
     def test_malformed(self):
         fj = FakeAdmin()
@@ -164,6 +167,107 @@ class SetupDoorTest(unittest.TestCase):
             with self.assertRaises(setup_door.Malformed):
                 setup_door.post(fj, body, "ta")
 
+
+
+W = "ssh-ed25519 " + "A" * 68 + " oaap-node-red https://halle-test.inv1.example"
+R = "ssh-ed25519 " + "B" * 68 + " oaap-node-red https://halle.inv1.example"
+
+
+class FakeRepos(FakeAdmin):
+    """Repositories und Deploy-Schlüssel, wie Forgejo 15 sie über die API führt."""
+
+    def __init__(self):
+        super().__init__()
+        self.orgs["inv1"] = {"username": "inv1", "full_name": "inv1", "visibility": "private",
+                             "owners": ["anna"]}
+        self.repos, self.keys, self.next = {}, {}, 1
+
+    def request(self, method, path, body=None, sudo=None):
+        p = path.split("?")[0]
+        parts = p.strip("/").split("/")
+        if parts[0] == "repos":
+            self.calls.append((method, path, body, sudo))
+            assert sudo is None
+            full = "/".join(parts[1:3])
+            if method == "GET" and len(parts) == 3:
+                return (200, dict(self.repos[full]), {}) if full in self.repos else (404, {}, {})
+            if parts[3:4] == ["keys"]:
+                if full not in self.repos:
+                    return 404, {}, {}
+                ks = self.keys.setdefault(full, [])
+                if method == "GET":
+                    return 200, [dict(k) for k in ks], {}
+                if method == "POST":
+                    k = dict(body, id=self.next, fingerprint="SHA256:%d" % self.next)
+                    self.next += 1
+                    ks.append(k)
+                    return 201, dict(k), {}
+                if method == "DELETE":
+                    self.keys[full] = [k for k in ks if str(k["id"]) != parts[4]]
+                    return 204, None, {}
+        if method == "POST" and parts[0] == "orgs" and parts[2:] == ["repos"]:
+            self.calls.append((method, path, body, sudo))
+            full = parts[1] + "/" + body["name"]
+            if full in self.repos:
+                return 409, {"message": "repository already exists"}, {}
+            self.repos[full] = {"full_name": full, "private": body["private"]}
+            return 201, dict(self.repos[full]), {}
+        return super().request(method, path, body, sudo)
+
+
+class RepoKindTest(unittest.TestCase):
+    def test_make_with_writer_and_reader_then_present(self):
+        fj = FakeRepos()
+        code, res = post(fj, [{"kind": "repo", "id": "inv1/halle", "writer": W, "reader": R}])
+        self.assertEqual(res[0]["result"], "made", res)
+        self.assertTrue(fj.repos["inv1/halle"]["private"])
+        ks = {k["title"]: k for k in fj.keys["inv1/halle"]}
+        self.assertEqual(ks["oaap-writer"]["read_only"], False)
+        self.assertEqual(ks["oaap-reader"]["read_only"], True)
+        self.assertNotIn("oaap-node-red", ks["oaap-writer"]["key"])  # ohne Kommentar
+        _, res = post(fj, [{"kind": "repo", "id": "inv1/halle", "writer": W, "reader": R}])
+        self.assertEqual(res[0]["result"], "present")
+        doc = setup_door.get(fj, "repo", "inv1/halle")[1]
+        self.assertEqual(doc["ssh_path"], "inv1/halle.git")
+        self.assertEqual(sorted(k["title"] for k in doc["keys"]), ["oaap-reader", "oaap-writer"])
+        self.assertNotIn("key", doc["keys"][0])
+
+    def test_writer_first_reader_later_and_replace(self):
+        fj = FakeRepos()
+        self.assertEqual(post(fj, [{"kind": "repo", "id": "inv1/halle", "writer": W}])[1][0]["result"], "made")
+        self.assertEqual(len(fj.keys["inv1/halle"]), 1)
+        self.assertEqual(post(fj, [{"kind": "repo", "id": "inv1/halle", "writer": W, "reader": R}])[1][0]["result"], "made")
+        R2 = "ssh-ed25519 " + "C" * 68
+        _, res = post(fj, [{"kind": "repo", "id": "inv1/halle", "writer": W, "reader": R2}])
+        self.assertIn("oaap-reader ersetzt", res[0]["note"])
+        readers = [k for k in fj.keys["inv1/halle"] if k["title"] == "oaap-reader"]
+        self.assertEqual(len(readers), 1)
+        self.assertTrue(readers[0]["key"].startswith("ssh-ed25519 CCC"))
+
+    def test_foreign_deploy_keys_stay(self):
+        fj = FakeRepos()
+        post(fj, [{"kind": "repo", "id": "inv1/halle", "writer": W}])
+        fj.keys["inv1/halle"].append({"id": 99, "title": "jemand", "key": "ssh-ed25519 " + "D" * 68, "read_only": True})
+        post(fj, [{"kind": "repo", "id": "inv1/halle", "writer": "ssh-ed25519 " + "E" * 68}])
+        self.assertIn("jemand", [k["title"] for k in fj.keys["inv1/halle"]])
+
+    def test_dry_and_refusals(self):
+        fj = FakeRepos()
+        self.assertEqual(post(fj, [{"kind": "repo", "id": "inv1/halle", "writer": W}], dry=True)[1][0]["result"], "would_make")
+        self.assertEqual(fj.repos, {})
+        cases = [({"kind": "repo", "id": "fremd/halle", "writer": W}, "Organisation"),
+                 ({"kind": "repo", "id": "inv1", "writer": W}, "organisation"),
+                 ({"kind": "repo", "id": "inv1/halle", "writer": "ssh-ed25519 kurz"}, "öffentlicher"),
+                 ({"kind": "repo", "id": "inv1/halle", "writer": W, "reader": W}, "verschiedene"),
+                 ({"kind": "repo", "id": "inv1/halle", "writer": W, "key": "x"}, "Geheimnisse"),
+                 ({"kind": "repo", "id": "inv1/halle", "writer": W, "owner": "anna"}, "unbekannte Felder")]
+        for it, word in cases:
+            res = post(fj, [it])[1][0]
+            self.assertEqual(res["result"], "refused", it)
+            self.assertIn(word, res["note"], it)
+        self.assertEqual(post(fj, [{"kind": "repo", "id": "inv1/halle"}], remove=True)[1][0]["result"], "refused")
+        self.assertEqual(setup_door.get(fj, "repo", "")[0], 400)
+        self.assertEqual(setup_door.get(fj, "repo", "inv1/neu")[1]["state"], "absent")
 
 if __name__ == "__main__":
     unittest.main()

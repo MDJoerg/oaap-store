@@ -38,7 +38,10 @@ ENV = os.environ
 PORT = int(ENV.get("PORT") or "8000")
 VERSION = "0.2.0"
 ACCOUNT = "oaap-konnektor"
-SCOPES = ["write:repository", "write:user", "read:admin", "write:admin", "read:organization"]
+# +oaap.5 (RFC-0146 §13, F13 gemessen 08.12.2026): POST /orgs/{o}/repos verlangt
+# write:organization.
+SCOPES = ["write:repository", "write:user", "read:admin", "write:admin", "read:organization",
+          "write:organization"]
 TOKEN_PREFIX = "oaap-konnektor-"
 
 

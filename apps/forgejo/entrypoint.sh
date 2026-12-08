@@ -34,4 +34,14 @@ if [ -n "${OAAP_FORGEJO_CONNECTOR_SECRET:-}" ]; then
     /usr/local/bin/oaap-connector-account &
 fi
 
+# 4. Git über SSH nur nach innen (RFC-0146 §13, +oaap.5): das Image startet
+#    sshd ohnehin; Forgejo nimmt Schlüssel erst mit DISABLE_SSH=false an.
+#    Kein Port wird veröffentlicht -- erreichbar ist sshd nur aus dem
+#    Netz der Instanz und über App-Links der Plattform (RFC-0016), etwa für
+#    die Deploy-Schlüssel von Node-RED. false = SSH ganz aus wie bisher.
+if [ "${OAAP_FORGEJO_INTERNAL_SSH:-true}" = "true" ]; then
+    export FORGEJO__server__DISABLE_SSH=false
+    export FORGEJO__server__SSH_PORT=22
+fi
+
 exec /usr/bin/entrypoint "$@"

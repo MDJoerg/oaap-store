@@ -124,6 +124,14 @@ einmal angemeldet hat (RFC-0131). Danach führt der Owner die Organisation in
 Forgejo selbst. Dafür holt sich der Konnektor zusätzlich `write:admin` und `read:organization`; ein
 Konto oder eine Organisation namens `oaap` ist durch die Route `/oaap` verdeckt.
 
+Seit 15.0.11+oaap.5 kennt die Tür die Art `repo` (RFC-0146 §13): ein privates
+Repository in einer bestehenden Organisation mit den Deploy-Schlüsseln
+`oaap-writer` (schreibt) und `oaap-reader` (liest) -- für Node-RED-Instanzen,
+deren Flows Test → Produktion gehen. Git spricht dafür SSH **nur intern**
+(`OAAP_FORGEJO_INTERNAL_SSH`, Vorgabe `true`): die Plattform verbindet die
+Instanzen über einen App-Link, am Knoten ist kein Port offen. Personen nutzen
+Git weiter über HTTPS.
+
 ## Status
 
 Experimenteller Durchstich, Inhalte ohne Gewähr. Die Images verwenden
